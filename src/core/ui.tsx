@@ -62,7 +62,9 @@ export function Seg<T extends string>({ items, value, onChange, label, cols, sma
 }
 
 /* ---------- удаление в два нажатия ---------- */
-export function ConfirmButton({ onConfirm, children, className }: { onConfirm: () => void; children: ReactNode; className?: string }) {
+export function ConfirmButton({ onConfirm, children, className, confirmLabel = 'Точно удалить?', disabled }: {
+  onConfirm: () => void; children: ReactNode; className?: string; confirmLabel?: ReactNode; disabled?: boolean;
+}) {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return;
@@ -70,8 +72,8 @@ export function ConfirmButton({ onConfirm, children, className }: { onConfirm: (
     return () => clearTimeout(t);
   }, [armed]);
   return (
-    <button type="button" className={className} onClick={() => (armed ? onConfirm() : setArmed(true))}>
-      {armed ? 'Точно удалить?' : children}
+    <button type="button" className={className} disabled={disabled} onClick={() => (armed ? (setArmed(false), onConfirm()) : setArmed(true))}>
+      {armed ? confirmLabel : children}
     </button>
   );
 }

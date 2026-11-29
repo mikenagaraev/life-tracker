@@ -214,3 +214,6 @@ body.dragging { user-select: none; -webkit-user-select: none; }
 .grip-btn { flex: none; width: 40px; height: 44px; border: 0; background: none; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); padding: 0; }
 .grip-btn:disabled { opacity: .3; }
 .pace-mark { position: absolute; top: -3px; width: 2px; height: 14px; border-radius: 1px; background: var(--ink); opacity: .55; transform: translateX(-1px); }
+.flash-row { animation: flash 2.4s ease-out; }
+@keyframes flash { 0%, 30% { background: color-mix(in srgb, var(--day) 28%, var(--card)); } 100% { background: var(--day-soft); } }
+@media (prefers-reduced-motion: reduce) { .flash-row { animation: none; } }

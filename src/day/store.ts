@@ -27,17 +27,21 @@ interface DayStore {
   view: (iso?: string) => DayData | null;
   setColor: (item: DayItem, color: string) => void;
   setComment: (text: string) => void;
-  addOneOff: (name: string, cat: string) => void;
+  addOneOff: (name: string, cat: string) => string;
   setOneOffColor: (o: OneOff, color: string) => void;
   deleteOneOff: (o: OneOff) => void;
   setDrawing: (iso: string, dtype: DrawType, data: string) => void;
   sync: (force?: boolean) => Promise<void>;
   structure: (op: StructOp, args: (string | number)[]) => Promise<boolean>;
+  /** То же без всплывашки: ошибку сервера (например, дубль) вернуть текстом. Только онлайн, без очереди и повторов. */
+  structTry: (op: StructOp, args: (string | number)[]) => Promise<StructResult>;
   saveStates: (list: DayState[]) => Promise<boolean>;
 }
 
 /** Правки структуры листа — только онлайн, строки сдвигаются (функции Code.gs через Api.gs). */
-export type StructOp = 'addTask' | 'addCategory' | 'renameTask' | 'renameCategory' | 'moveRow' | 'moveCategory' | 'addSummaryItem' | 'removeSummaryItem';
+export type StructOp = 'addTask' | 'addCategory' | 'renameTask' | 'renameCategory' | 'moveRow' | 'moveCategory' | 'addSummaryItem' | 'removeSummaryItem'
+  | 'deleteTask' | 'deleteCategory';
+export type StructResult = { ok: true; result: unknown } | { ok: false; error: string };
 
 const K = { trackerUrl: 'day:trackerUrl', conn: 'conn:day', days: 'day:days', queue: 'day:queue', states: 'day:states', lastSync: 'day:lastSync' };
 const KEEP_DAYS = 60;
@@ -133,7 +137,9 @@ export const useDay = create<DayStore>((set, get) => {
 
     addOneOff(name, cat) {
       const iso = get().iso;
-      enqueue({ id: uid('d'), kind: 'oneoffAdd', iso, oneId: crypto.randomUUID(), name: name.trim(), cat, color: PLAN });
+      const oneId = crypto.randomUUID();
+      enqueue({ id: uid('d'), kind: 'oneoffAdd', iso, oneId, name: name.trim(), cat, color: PLAN });
+      return oneId;
     },
 
     setOneOffColor(o, color) {
@@ -148,21 +154,27 @@ export const useDay = create<DayStore>((set, get) => {
     },
 
     async structure(op, args) {
+      const r = await get().structTry(op, args);
+      if (!r.ok) toast(r.error);
+      return r.ok;
+    },
+
+    async structTry(op, args) {
       const s = get();
-      if (!s.conn) { toast('Сначала подключи таблицу'); return false; }
+      if (!s.conn) return { ok: false, error: 'Сначала подключи таблицу' };
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        toast('Нужен интернет: дела и категории меняются только онлайн');
-        return false;
+        return { ok: false, error: 'Нужен интернет: постоянные дела и категории меняются только онлайн' };
       }
       try {
         await get().sync(); // сначала отправить отметки — их строки сейчас сдвинутся
-        await call(s.conn, 'struct', { op, args });
+      } catch { /* отметки уйдут позже */ }
+      try {
+        const r = await call<{ result: unknown }>(s.conn, 'struct', { op, args }); // один раз, без автоповтора
         await get().sync(true);
-        return true;
+        return { ok: true, result: r?.result };
       } catch (e) {
-        toast(e instanceof Error ? e.message : String(e));
         void get().sync(true);
-        return false;
+        return { ok: false, error: e instanceof ApiError && e.kind === 'network' ? 'Нет связи с таблицей — попробуй ещё раз' : e instanceof Error ? e.message : String(e) };
       }
     },
 

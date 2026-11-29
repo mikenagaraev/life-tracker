@@ -74,13 +74,13 @@ function Dot({ color }: { color: string }) {
   return <span style={{ width: 18, height: 18, borderRadius: 9, flex: 'none', boxSizing: 'border-box', background: c || 'var(--card)', border: c ? '1px solid rgba(18,22,28,.2)' : '1.5px solid var(--dash)' }} />;
 }
 
-function ItemRow({ name, color, states, open, onToggle, onPick, oneoff, onDelete, highlight }: {
+function ItemRow({ name, color, states, open, onToggle, onPick, oneoff, onDelete, highlight, dataKey, deleteConfirm, deleting }: {
   name: string; color: string; states: DayState[]; open: boolean; onToggle: () => void; onPick: (c: string) => void;
-  oneoff?: boolean; onDelete?: () => void; highlight?: boolean;
+  oneoff?: boolean; onDelete?: () => void; highlight?: boolean; dataKey?: string; deleteConfirm?: string; deleting?: boolean;
 }) {
   const st = stateOf(color, states);
   return (
-    <div style={{ borderTop: '1px solid var(--line2)', background: highlight ? 'var(--day-soft)' : undefined }}>
+    <div data-key={dataKey} className={highlight ? 'flash-row' : undefined} style={{ borderTop: '1px solid var(--line2)', background: highlight ? 'var(--day-soft)' : undefined }}>
       <div className="row" style={{ gap: 0 }}>
         <button type="button" aria-expanded={open} onClick={onToggle} className="list-row" style={{ borderTop: 0, flex: 1, minHeight: 52 }}>
           <Dot color={color} />
@@ -88,7 +88,10 @@ function ItemRow({ name, color, states, open, onToggle, onPick, oneoff, onDelete
           <span className="muted">{st ? st.name : 'не отмечено'}</span>
         </button>
         {onDelete && open && (
-          <ConfirmButton className="link danger" onConfirm={onDelete}><span style={{ padding: '0 12px' }}>Удалить</span></ConfirmButton>
+          <ConfirmButton className="link danger" onConfirm={onDelete} disabled={deleting}
+            confirmLabel={<span style={{ padding: '0 12px', display: 'inline-block', maxWidth: 150, lineHeight: 1.2 }}>{deleteConfirm || 'Точно удалить?'}</span>}>
+            <span style={{ padding: '0 12px' }}>{deleting ? 'Удаляю…' : 'Удалить'}</span>
+          </ConfirmButton>
         )}
       </div>
       {open && <Swatches current={color} states={states} oneoff={oneoff} onPick={onPick} />}
@@ -107,23 +110,93 @@ function ColorStrip({ colors }: { colors: string[] }) {
   );
 }
 
-function AddOneOff({ cat }: { cat: string }) {
-  const add = useDay((s) => s.addOneOff);
-  const [open, setOpen] = useState(false);
+export interface Added { cat: string; row?: number; oneId?: string }
+
+/**
+ * «Новое дело»: постоянное — строка в таблице (только онлайн, один запрос без повтора, дубли сервер отклоняет);
+ * «на этот день» — разовое через очередь, работает и без сети.
+ */
+function AddTaskBox({ cat: fixed, cats, onAdded }: { cat?: Category; cats?: Category[]; onAdded: (a: Added) => void }) {
+  const structTry = useDay((s) => s.structTry);
+  const addOneOff = useDay((s) => s.addOneOff);
+  const offline = useDay((s) => s.net === 'offline');
   const [text, setText] = useState('');
-  if (!open) return <button type="button" className="add-pill" style={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>+ Разовое дело</button>;
-  const ok = () => { if (!text.trim()) return setOpen(false); add(text, cat); setText(''); setOpen(false); toast('✓ Добавлено в планы'); };
+  const [catName, setCatName] = useState(() => fixed?.name || pref('day:addCat') || cats?.[0]?.name || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const target = fixed || cats?.find((c) => c.name === catName) || cats?.[0];
+  const name = text.trim();
+
+  async function permanent() {
+    if (!name || !target || busy) return;
+    setBusy(true); setErr('');
+    const r = await structTry('addTask', [target.row, name]);
+    setBusy(false);
+    if (!r.ok) { setErr(r.error); return; }
+    setText('');
+    toast(`«${name}» — постоянное дело в «${target.name}»`);
+    onAdded({ cat: target.name, row: typeof r.result === 'number' ? r.result : undefined });
+  }
+  function oneDay() {
+    if (!name || !target || busy) return;
+    const oneId = addOneOff(name, target.name);
+    setText(''); setErr('');
+    toast(`«${name}» — на этот день`);
+    onAdded({ cat: target.name, oneId });
+  }
+
   return (
-    <div className="inline-add">
-      <label className="sr" htmlFor={`one-${cat}`}>Разовое дело</label>
-      <input id={`one-${cat}`} className="field" autoFocus value={text} placeholder="Что сделать" maxLength={200}
-        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') setOpen(false); }} />
-      <button type="button" onClick={ok}>Добавить</button>
+    <div className="col" style={{ gap: 8 }}>
+      {cats && (
+        <label className="col" style={{ gap: 4 }}><span className="label">Категория</span>
+          <select className="field" value={target?.name || ''} style={{ height: 44, padding: '0 10px' }}
+            onChange={(e) => { setCatName(e.target.value); pref('day:addCat', e.target.value); setErr(''); }}>
+            {cats.map((c) => <option key={c.row} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+      )}
+      <input className="field" value={text} placeholder="Новое дело" maxLength={200} aria-label={`Новое дело${target ? ` в «${target.name}»` : ''}`}
+        onChange={(e) => { setText(e.target.value); if (err) setErr(''); }} style={{ height: 44, padding: '0 12px' }} />
+      <div className="row" style={{ gap: 8 }}>
+        <button type="button" className="chip on" style={{ flex: 1, height: 40 }} disabled={!name || busy || offline} onClick={permanent}>
+          {busy ? 'Добавляю…' : '+ Постоянное'}
+        </button>
+        <button type="button" className="chip" style={{ flex: 1, height: 40 }} disabled={!name || busy} onClick={oneDay}>+ На этот день</button>
+      </div>
+      {err && <div className="banner err" role="alert" style={{ padding: '10px 12px' }}><Icon name="alert" size={18} /><div>{err}</div></div>}
+      {offline && !err && <div className="muted">Без интернета можно добавить только на этот день — постоянные дела меняют таблицу.</div>}
     </div>
   );
 }
 
-function CategoryCard({ cat, states, focusRow }: { cat: Category; states: DayState[]; focusRow?: number | null }) {
+function CategoryCard({ cat, states, focusRow, focusOne, onDeleted }: {
+  cat: Category; states: DayState[]; focusRow?: number | null; focusOne?: string; onDeleted?: () => void;
+}) {
+  const structTry = useDay((s) => s.structTry);
+  const [flash, setFlash] = useState<{ row?: number; oneId?: string }>(() => ({ row: focusRow ?? undefined, oneId: focusOne }));
+  const [deleting, setDeleting] = useState<string | null>(null); // 'r<row>' | 'cat'
+  // новое или найденное дело — прокрутить к нему и подсветить на пару секунд
+  useEffect(() => {
+    const key = flash.row ? `r${flash.row}` : flash.oneId ? `o${flash.oneId}` : '';
+    if (!key) return;
+    const t1 = setTimeout(() => document.querySelector(`[data-key="${key}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+    const t2 = setTimeout(() => setFlash({}), 2600);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [flash.row, flash.oneId]);
+  async function removeTask(it: DayItem) {
+    setDeleting(`r${it.row}`);
+    const r = await structTry('deleteTask', [it.row, it.name]);
+    setDeleting(null);
+    toast(r.ok ? `«${it.name}» удалено вместе с историей` : r.error);
+  }
+  async function removeCategory() {
+    setDeleting('cat');
+    const r = await structTry('deleteCategory', [cat.row, cat.name]);
+    setDeleting(null);
+    if (!r.ok) { toast(r.error); return; }
+    toast(`Категория «${cat.name}» удалена${typeof r.result === 'number' ? ` (дел: ${r.result})` : ''}`);
+    onDeleted?.();
+  }
   const setColor = useDay((s) => s.setColor);
   const setOneOffColor = useDay((s) => s.setOneOffColor);
   const deleteOneOff = useDay((s) => s.deleteOneOff);
@@ -154,7 +227,7 @@ function CategoryCard({ cat, states, focusRow }: { cat: Category; states: DaySta
       {groups.map((g, gi) => (
         <div key={gi}>
           {g.sub && (() => {
-            const k = `${cat.name}:${g.sub}`, isClosed = closed.has(k) && !g.items.some((it) => it.row === focusRow);
+            const k = `${cat.name}:${g.sub}`, isClosed = closed.has(k) && !g.items.some((it) => it.row === focusRow || it.row === flash.row);
             const done = g.items.filter((it) => isDone(it.color, states)).length;
             return (
               <button type="button" className="sub-head" aria-expanded={!isClosed} onClick={() => toggleSub(k)}>
@@ -164,21 +237,32 @@ function CategoryCard({ cat, states, focusRow }: { cat: Category; states: DaySta
               </button>
             );
           })()}
-          {!(g.sub && closed.has(`${cat.name}:${g.sub}`) && !g.items.some((it) => it.row === focusRow)) && g.items.map((it) => (
+          {!(g.sub && closed.has(`${cat.name}:${g.sub}`) && !g.items.some((it) => it.row === focusRow || it.row === flash.row)) && g.items.map((it) => (
             <ItemRow key={`${it.row}-${it.name}`} name={it.name} color={it.color} states={states} open={open === `r${it.row}`}
-              highlight={focusRow === it.row}
+              highlight={flash.row === it.row} dataKey={`r${it.row}`}
               onToggle={() => setOpen(open === `r${it.row}` ? null : `r${it.row}`)}
-              onPick={(col) => pick(`r${it.row}`, () => setColor(it, col))} />
+              onPick={(col) => pick(`r${it.row}`, () => setColor(it, col))}
+              onDelete={it.name !== 'Другое' ? () => void removeTask(it) : undefined}
+              deleteConfirm="Удалить вместе с историей?" deleting={deleting === `r${it.row}`} />
           ))}
         </div>
       ))}
       {cat.oneoffs.map((o) => (
         <ItemRow key={o.id} name={o.name} color={o.color} states={states} oneoff open={open === o.id}
+          highlight={flash.oneId === o.id} dataKey={`o${o.id}`}
           onToggle={() => setOpen(open === o.id ? null : o.id)}
           onPick={(col) => pick(o.id, () => setOneOffColor(o, col))}
           onDelete={() => { deleteOneOff(o); setOpen(null); toast('Удалено'); }} />
       ))}
-      <div style={{ padding: '10px 16px 4px', borderTop: '1px solid var(--line2)' }}><AddOneOff cat={cat.name} /></div>
+      <div style={{ padding: '12px 16px 4px', borderTop: '1px solid var(--line2)' }}>
+        <AddTaskBox cat={cat} onAdded={(a) => setFlash({ row: a.row, oneId: a.oneId })} />
+      </div>
+      <div style={{ padding: '10px 16px 4px', display: 'flex', justifyContent: 'flex-end' }}>
+        <ConfirmButton className="link danger" disabled={deleting === 'cat'} onConfirm={() => void removeCategory()}
+          confirmLabel={`Удалить «${cat.name}» и все дела (${cat.items.length}) с историей?`}>
+          {deleting === 'cat' ? 'Удаляю категорию…' : 'Удалить категорию'}
+        </ConfirmButton>
+      </div>
     </section>
   );
 }
@@ -201,7 +285,7 @@ function Comment({ iso, value }: { iso: string; value: string }) {
 }
 
 type Section = 'day' | 'report' | 'charts' | 'goals';
-type View = { kind: 'overview' } | { kind: 'cat'; name: string; focus?: number } | { kind: 'plan' };
+type View = { kind: 'overview' } | { kind: 'cat'; name: string; focus?: number; one?: string } | { kind: 'plan' };
 
 /** Вставки от «Трекера жизни» (деньги за день / за период); в отдельном трекере дня их нет. */
 export interface DayExtras {
@@ -343,6 +427,10 @@ export function DayScreen({ onSettings, extras }: { onSettings: () => void; extr
                   );
                 })}
               </section>
+              <section className="card" style={{ gap: 10 }}>
+                <h2>Новое дело</h2>
+                <AddTaskBox cats={model.cats} onAdded={(a) => setView({ kind: 'cat', name: a.cat, focus: a.row, one: a.oneId })} />
+              </section>
               {model.solos.length > 0 && (
                 <section className="card flush" style={{ paddingBottom: 4 }}>
                   <div style={{ padding: '12px 16px 8px' }}><h2>Итоги дня</h2></div>
@@ -370,7 +458,8 @@ export function DayScreen({ onSettings, extras }: { onSettings: () => void; extr
 
           {view.kind === 'cat' && cat && (
             <>
-              <CategoryCard key={`${iso}-${cat.name}-${view.focus || ''}`} cat={cat} states={states} focusRow={view.focus} />
+              <CategoryCard key={`${iso}-${cat.name}-${view.focus || ''}-${view.one || ''}`} cat={cat} states={states} focusRow={view.focus} focusOne={view.one}
+                onDeleted={() => setView({ kind: 'overview' })} />
               <div className="between">
                 <button type="button" className="link" disabled={catIdx <= 0} onClick={() => setView({ kind: 'cat', name: model.cats[catIdx - 1].name })}>‹ {model.cats[catIdx - 1]?.name || ''}</button>
                 <button type="button" className="link" disabled={catIdx >= model.cats.length - 1} onClick={() => setView({ kind: 'cat', name: model.cats[catIdx + 1].name })}>{model.cats[catIdx + 1]?.name || ''} ›</button>
