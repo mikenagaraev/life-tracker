@@ -151,3 +151,13 @@ describe('склонение', () => {
       .toEqual(['1 дело', '2 дела', '5 дел', '11 дел', '21 дело', '22 дела', '25 дел', '112 дел']);
   });
 });
+
+import { structSig } from './store';
+describe('подпись структуры', () => {
+  it('меняется от дел и категорий, но не от отметок', () => {
+    const a = [{ name: 'Питание', sphere: true, solo: false }, { name: 'Перекус', sphere: false, solo: false }];
+    const b = [{ name: 'Питание', sphere: true, solo: false }, { name: 'Перекус', sphere: true, solo: false }];
+    expect(structSig(a)).not.toBe(structSig(b));
+    expect(structSig(a.map((x) => ({ ...x, color: '#00ff00' })))).toBe(structSig(a));
+  });
+});

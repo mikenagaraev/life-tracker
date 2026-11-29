@@ -44,12 +44,18 @@ export type StructOp = 'addTask' | 'addCategory' | 'renameTask' | 'renameCategor
   | 'deleteTask' | 'deleteCategory';
 export type StructResult = { ok: true; result: unknown } | { ok: false; error: string };
 
-const K = { trackerUrl: 'day:trackerUrl', conn: 'conn:day', days: 'day:days', queue: 'day:queue', states: 'day:states', lastSync: 'day:lastSync' };
+const K = { sig: 'day:structSig', trackerUrl: 'day:trackerUrl', conn: 'conn:day', days: 'day:days', queue: 'day:queue', states: 'day:states', lastSync: 'day:lastSync' };
 const KEEP_DAYS = 60;
 
 let syncing: Promise<void> | null = null;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let again = false;
+let lastSig = ''; // подпись структуры листа из последнего загруженного дня
+
+/** Подпись структуры: имена строк и их роль (категория / итог). Отметки в неё не входят. */
+export function structSig(items: { name: string; sphere: boolean; solo: boolean }[]): string {
+  return items.map((i) => `${i.sphere ? '#' : ''}${i.solo ? '!' : ''}${i.name}`).join('\n');
+}
 let kick: ReturnType<typeof setTimeout> | undefined;
 const SEND_DELAY = 1200;
 
@@ -91,14 +97,16 @@ export const useDay = create<DayStore>((set, get) => {
     lastSync: 0,
 
     async init() {
-      const [conn, days, queue, states, lastSync, trackerUrl] = await Promise.all([
+      const [conn, days, queue, states, lastSync, trackerUrl, sig] = await Promise.all([
         load<Conn | null>(K.conn, null),
         load<Record<string, DayData>>(K.days, {}),
         load<DayOp[]>(K.queue, []),
         load<DayState[]>(K.states, []),
         load<number>(K.lastSync, 0),
         load<string>(K.trackerUrl, ''),
+        load<string>(K.sig, ''),
       ]);
+      lastSig = sig;
       set({ ready: true, conn, days, queue, states, lastSync, trackerUrl, net: conn ? 'idle' : 'setup' });
       if (conn) { void get().sync(); void loadTrackerUrl(conn); }
     },
@@ -236,6 +244,15 @@ export const useDay = create<DayStore>((set, get) => {
               days[d.iso] = { ...d, items: d.items.map((i) => ({ ...i, color: norm(i.color) })), fetched, asOf };
               if (d.states?.length) states = d.states;
             }
+            // Структуру (дела, категории) могли поменять мимо приложения — в таблице, старом трекере, на другом
+            // устройстве. Тогда остальные сохранённые дни, история и сводки устарели: сбрасываем их.
+            const sig = res[0] ? structSig(res[0].items) : lastSig;
+            if (lastSig && sig !== lastSig) {
+              const fresh = new Set(res.map((d) => d.iso));
+              for (const k of Object.keys(days)) if (!fresh.has(k)) delete days[k];
+              set({ structVersion: get().structVersion + 1 });
+            }
+            if (sig !== lastSig) { lastSig = sig; void save(K.sig, sig); }
             const trimmed = trimDays(days, get().iso);
             const got = new Set(res.map((d) => d.iso));
             // подтверждённое раньше начала этого запроса уже есть в данных; совсем старое — тоже убираем
