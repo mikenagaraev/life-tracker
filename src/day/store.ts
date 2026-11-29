@@ -14,6 +14,7 @@ interface DayStore {
   days: Record<string, DayData>; // копия с сервера по датам
   queue: DayOp[];
   acked: (DayOp & { at: number })[]; // приняты сервером, но свежая копия дня ещё не пришла
+  structVersion: number; // растёт после каждой правки структуры: номера строк сдвинулись, кэши — в сброс
   states: DayState[];
   trackerUrl: string; // адрес полной версии трекера — приходит с сервера, в коде приложения его нет
   iso: string; // выбранная дата
@@ -81,6 +82,7 @@ export const useDay = create<DayStore>((set, get) => {
     days: {},
     queue: [],
     acked: [],
+    structVersion: 0,
     states: [],
     trackerUrl: '',
     iso: todayIso(),
@@ -170,6 +172,12 @@ export const useDay = create<DayStore>((set, get) => {
       } catch { /* отметки уйдут позже */ }
       try {
         const r = await call<{ result: unknown }>(s.conn, 'struct', { op, args }); // один раз, без автоповтора
+        // Строки листа сдвинулись: сохранённые дни (кроме открытого и соседних — их сейчас перечитаем) и история
+        // графиков больше не годятся.
+        const iso = get().iso, keep = new Set([iso, addDays(iso, -1), addDays(iso, 1)]);
+        const days = Object.fromEntries(Object.entries(get().days).filter(([d]) => keep.has(d)));
+        set({ days, acked: [], structVersion: get().structVersion + 1 });
+        await save(K.days, days);
         await get().sync(true);
         return { ok: true, result: r?.result };
       } catch (e) {
@@ -198,7 +206,13 @@ export const useDay = create<DayStore>((set, get) => {
 
     sync(force = false) {
       // Уже идёт отправка — отметим, что после неё нужно ещё раз (новые правки не ждут следующего повода).
-      if (syncing) { again = true; return syncing; }
+      if (syncing) {
+        // Уже идёт синхронизация. Обязательное перечитывание (после правки структуры) нельзя «склеить» с ней:
+        // она могла начаться до правки и принести старые строки — дождёмся её и перечитаем ещё раз.
+        if (force) return syncing.then(() => get().sync(true));
+        again = true;
+        return syncing;
+      }
       syncing = run().finally(() => {
         syncing = null;
         if (again) { again = false; void get().sync(); }
@@ -244,7 +258,8 @@ export const useDay = create<DayStore>((set, get) => {
             const done = new Set(res.map((r) => r.id));
             for (const r of res) {
               if (r.status === 'conflict') toast('Дело уже отметили в другом месте — оставил как там');
-              else if (r.status === 'error') toast(r.error || 'Правка не прошла');
+              // дело удалили (здесь или на другом устройстве) — его отметки из очереди тихо отбрасываем
+              else if (r.status === 'error' && !/не найден|несколько — обнови/i.test(r.error || '')) toast(r.error || 'Правка не прошла');
             }
             // Ответ получен по всем отправленным — убираем их; добавленное во время отправки остаётся.
             const queue = get().queue.filter((op) => !done.has(op.id));

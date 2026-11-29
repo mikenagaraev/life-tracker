@@ -6,6 +6,7 @@ import {
 import { CountChart, LevelChart } from './ChartKit';
 import type { DayModel } from './logic';
 import { Sketch } from './Sketch';
+import { useDay } from './store';
 import { HIST_KEY, chartsOf, useDayStats } from './statsStore';
 import type { ChartCfg, ChartKind, ChartPeriod, DayData, DayState } from './types';
 
@@ -19,7 +20,8 @@ export function ChartsView({ model, day, states }: { model: DayModel; day: DayDa
   const charts = useDayStats(chartsOf);
   const setCharts = useDayStats((s) => s.setCharts);
 
-  useEffect(() => { void useDayStats.getState().init().then(() => useDayStats.getState().loadHistory()); }, []);
+  const structVersion = useDay((s) => s.structVersion); // после правки структуры история перечитывается
+  useEffect(() => { void useDayStats.getState().init().then(() => useDayStats.getState().loadHistory()); }, [structVersion]);
 
   const h = useMemo(() => (hist ? overlayDay(prepareHistory(hist.v), day) : null), [hist, day]);
   const att = attention(model, states);

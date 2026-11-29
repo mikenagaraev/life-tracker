@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Icon } from '../core/icons';
 import { ConfirmButton, toast } from '../core/ui';
 import { moveItem, useReorder } from '../core/reorder';
 import { PLAN, SKIP, categoryDropTarget, droppedColors, itemDropTarget, validateStates, type Category, type DayModel } from './logic';
 import type { DayState } from './types';
+import { AddTaskBox } from './AddTask';
 import { useDay, type StructOp } from './store';
 
 /** Поле ввода с кнопкой: Enter — сохранить, Esc — отмена. */
@@ -56,13 +57,9 @@ function CategoryItems({ cat: c, locked, edit, setEdit, run, order, onOrder }: {
           </div>
         );
       })}
-      <div style={{ padding: '8px 16px 0 44px' }}>
-        {edit === `add:${c.row}` ? (
-          <InlineInput placeholder="Новое дело" label={`Новое дело в «${c.name}»`}
-            onCancel={() => setEdit(null)} onSave={(v) => run('addTask', [c.row, v])} />
-        ) : (
-          <button type="button" className="add-pill" disabled={locked} onClick={() => setEdit(`add:${c.row}`)}>+ Дело в «{c.name}»</button>
-        )}
+      <div style={{ padding: '10px 16px 4px 44px' }}>
+        {/* тот же блок, что в категории: блокируется на время запроса, ошибки — текстом, без повторной отправки */}
+        <AddTaskBox cat={c} onAdded={() => undefined} />
       </div>
     </div>
   );
@@ -87,11 +84,15 @@ export function DayEditor({ model }: { model: DayModel }) {
     void run('moveCategory', [c.row, c.name, before]).finally(() => setCatOrder(null));
   }, !busy && !offline);
 
+  const running = useRef(false);
   async function run(op: StructOp, args: (string | number)[], after?: () => void) {
+    if (running.current) return; // один запрос за раз — без повторной отправки (ref, а не состояние: успевает между касаниями)
+    running.current = true;
+    setEdit(null);    // поле закрываем сразу, иначе за секунды ожидания его отправляли второй раз
     setBusy(true);
     const ok = await structure(op, args);
+    running.current = false;
     setBusy(false);
-    setEdit(null);
     if (ok) after?.();
   }
 
@@ -133,14 +134,7 @@ export function DayEditor({ model }: { model: DayModel }) {
         })}
       </section>
 
-      {edit === 'newcat' ? (
-        <div className="card"><InlineInput placeholder="Новая категория" label="Название новой категории" onCancel={() => setEdit(null)}
-          onSave={(v) => run('addCategory', [v], () => setOpen(v))} /></div>
-      ) : (
-        <button type="button" className="primary" style={{ background: 'var(--ink)', color: 'var(--bg)' }} disabled={busy || offline} onClick={() => setEdit('newcat')}>
-          + Новая категория
-        </button>
-      )}
+      <NewCategory disabled={busy || offline} onCreated={(v) => setOpen(v)} />
 
       <section className="card flush" style={{ paddingBottom: 8 }}>
         <div style={{ padding: '12px 16px 6px' }}><h2>Итоги дня</h2></div>
@@ -246,6 +240,53 @@ function StatesEditor() {
         <button type="button" className="secondary" style={{ flex: 1 }} disabled={busy} onClick={() => setDraft(null)}>Отмена</button>
         <button type="button" className="primary" style={{ flex: 2, height: 48 }} disabled={busy || !!err || !dirty || offline} onClick={save}>
           {busy ? 'Сохраняю…' : offline ? 'Нужен интернет' : 'Сохранить'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * «Новая категория» — отдельная карточка с пояснением и явной кнопкой, чтобы её не путали с добавлением дела
+ * (так однажды «Перекус» стал категорией вместо дела в «Питании»).
+ */
+function NewCategory({ disabled, onCreated }: { disabled: boolean; onCreated: (name: string) => void }) {
+  const structTry = useDay((s) => s.structTry);
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const [err, setErr] = useState('');
+  const v = name.trim();
+  async function create() {
+    if (!v || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true); setErr('');
+    const r = await structTry('addCategory', [v]);
+    inFlight.current = false;
+    setBusy(false);
+    if (!r.ok) { setErr(r.error); return; }
+    toast(`Категория «${v}» создана`);
+    setName(''); setOpen(false); onCreated(v);
+  }
+  if (!open) {
+    return (
+      <button type="button" className="add-pill" style={{ alignSelf: 'flex-start' }} disabled={disabled} onClick={() => setOpen(true)}>
+        + Новая категория…
+      </button>
+    );
+  }
+  return (
+    <section className="card" style={{ gap: 10, border: '1.5px dashed var(--dash)' }}>
+      <h2>Новая категория</h2>
+      <div className="muted">Это новый раздел со своими делами, как «Питание» или «Работа». Чтобы добавить <b>дело</b> в существующую категорию — используй поле «Новое дело» внутри неё.</div>
+      <input className="field" value={name} placeholder="Название категории" maxLength={120} aria-label="Название новой категории" disabled={busy}
+        onChange={(e) => { setName(e.target.value); if (err) setErr(''); }} style={{ height: 44, padding: '0 12px' }} />
+      {err && <div className="banner err" role="alert" style={{ padding: '10px 12px' }}><Icon name="alert" size={18} /><div>{err}</div></div>}
+      <div className="row" style={{ gap: 8 }}>
+        <button type="button" className="secondary" style={{ flex: 1 }} disabled={busy} onClick={() => { setOpen(false); setName(''); setErr(''); }}>Отмена</button>
+        <button type="button" className="chip on" style={{ flex: 2, height: 48 }} disabled={!v || busy || disabled} onClick={() => void create()}>
+          {busy ? 'Создаю…' : v ? `Создать категорию «${v.length > 18 ? v.slice(0, 18) + '…' : v}»` : 'Создать категорию'}
         </button>
       </div>
     </section>

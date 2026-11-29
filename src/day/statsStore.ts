@@ -133,5 +133,14 @@ export const useDayStats = create<StatsStore>((set, get) => {
   };
 });
 
+// После правки структуры (дела добавлены, удалены, переставлены) история и сводки посчитаны по старым строкам — сбрасываем.
+useDay.subscribe((s, prev) => {
+  if (s.structVersion !== prev.structVersion) {
+    useDayStats.setState({ hist: null, reports: {} });
+    void save(K.hist, null);
+    void save(K.reports, {});
+  }
+});
+
 export const chartsOf = (s: Pick<StatsStore, 'charts' | 'hist'>): ChartCfg[] => s.charts || s.hist?.v.charts || DEFAULT_CHARTS;
 export const HIST_KEY = HIST;

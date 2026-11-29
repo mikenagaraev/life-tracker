@@ -33,6 +33,7 @@ export function ReportView({ iso, allCats, extra }: { iso: string; allCats: stri
   const [cats, setCatsRaw] = useState<string[] | null>(readCats);
   const [filterOpen, setFilterOpen] = useState(false);
   const net = useDay((s) => s.net);
+  const structVersion = useDay((s) => s.structVersion);
 
   // категории, которых больше нет, из фильтра выпадают; «все отмечены» = без фильтра
   const live = cats && allCats.length ? cats.filter((c) => allCats.includes(c)) : cats;
@@ -53,7 +54,7 @@ export function ReportView({ iso, allCats, extra }: { iso: string; allCats: stri
     if (noCats || span > MAX_REPORT_DAYS) return;
     const t = setTimeout(() => void useDayStats.getState().loadReport(from, to, filt), 300);
     return () => clearTimeout(t);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, structVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const choose = (v: RpPeriod) => { setP(v); pref('day:rp', v); };
   const toggle = (c: string) => {

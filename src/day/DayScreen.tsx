@@ -8,6 +8,7 @@ import { ChartsView } from './Charts';
 import { GoalsView } from './GoalsScreen';
 import { ReportView } from './Report';
 import { PLAN, buildModel, catCounts, isDone, norm, progress, searchItems, stateOf, type Category } from './logic';
+import { AddTaskBox } from './AddTask';
 import { DayEditor } from './DayEditor';
 import { useDay } from './store';
 import type { DayData, DayItem, DayState, OneOff } from './types';
@@ -110,64 +111,6 @@ function ColorStrip({ colors }: { colors: string[] }) {
   );
 }
 
-export interface Added { cat: string; row?: number; oneId?: string }
-
-/**
- * «Новое дело»: постоянное — строка в таблице (только онлайн, один запрос без повтора, дубли сервер отклоняет);
- * «на этот день» — разовое через очередь, работает и без сети.
- */
-function AddTaskBox({ cat: fixed, cats, onAdded }: { cat?: Category; cats?: Category[]; onAdded: (a: Added) => void }) {
-  const structTry = useDay((s) => s.structTry);
-  const addOneOff = useDay((s) => s.addOneOff);
-  const offline = useDay((s) => s.net === 'offline');
-  const [text, setText] = useState('');
-  const [catName, setCatName] = useState(() => fixed?.name || pref('day:addCat') || cats?.[0]?.name || '');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const target = fixed || cats?.find((c) => c.name === catName) || cats?.[0];
-  const name = text.trim();
-
-  async function permanent() {
-    if (!name || !target || busy) return;
-    setBusy(true); setErr('');
-    const r = await structTry('addTask', [target.row, name]);
-    setBusy(false);
-    if (!r.ok) { setErr(r.error); return; }
-    setText('');
-    toast(`«${name}» — постоянное дело в «${target.name}»`);
-    onAdded({ cat: target.name, row: typeof r.result === 'number' ? r.result : undefined });
-  }
-  function oneDay() {
-    if (!name || !target || busy) return;
-    const oneId = addOneOff(name, target.name);
-    setText(''); setErr('');
-    toast(`«${name}» — на этот день`);
-    onAdded({ cat: target.name, oneId });
-  }
-
-  return (
-    <div className="col" style={{ gap: 8 }}>
-      {cats && (
-        <label className="col" style={{ gap: 4 }}><span className="label">Категория</span>
-          <select className="field" value={target?.name || ''} style={{ height: 44, padding: '0 10px' }}
-            onChange={(e) => { setCatName(e.target.value); pref('day:addCat', e.target.value); setErr(''); }}>
-            {cats.map((c) => <option key={c.row} value={c.name}>{c.name}</option>)}
-          </select>
-        </label>
-      )}
-      <input className="field" value={text} placeholder="Новое дело" maxLength={200} aria-label={`Новое дело${target ? ` в «${target.name}»` : ''}`}
-        onChange={(e) => { setText(e.target.value); if (err) setErr(''); }} style={{ height: 44, padding: '0 12px' }} />
-      <div className="row" style={{ gap: 8 }}>
-        <button type="button" className="chip on" style={{ flex: 1, height: 40 }} disabled={!name || busy || offline} onClick={permanent}>
-          {busy ? 'Добавляю…' : '+ Постоянное'}
-        </button>
-        <button type="button" className="chip" style={{ flex: 1, height: 40 }} disabled={!name || busy} onClick={oneDay}>+ На этот день</button>
-      </div>
-      {err && <div className="banner err" role="alert" style={{ padding: '10px 12px' }}><Icon name="alert" size={18} /><div>{err}</div></div>}
-      {offline && !err && <div className="muted">Без интернета можно добавить только на этот день — постоянные дела меняют таблицу.</div>}
-    </div>
-  );
-}
 
 function CategoryCard({ cat, states, focusRow, focusOne, onDeleted }: {
   cat: Category; states: DayState[]; focusRow?: number | null; focusOne?: string; onDeleted?: () => void;
@@ -183,18 +126,25 @@ function CategoryCard({ cat, states, focusRow, focusOne, onDeleted }: {
     const t2 = setTimeout(() => setFlash({}), 2600);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [flash.row, flash.oneId]);
+  const deletingRef = useRef(false);
   async function removeTask(it: DayItem) {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     setDeleting(`r${it.row}`);
     const r = await structTry('deleteTask', [it.row, it.name]);
+    deletingRef.current = false;
     setDeleting(null);
     toast(r.ok ? `«${it.name}» удалено вместе с историей` : r.error);
   }
   async function removeCategory() {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     setDeleting('cat');
     const r = await structTry('deleteCategory', [cat.row, cat.name]);
+    deletingRef.current = false;
     setDeleting(null);
     if (!r.ok) { toast(r.error); return; }
-    toast(`Категория «${cat.name}» удалена${typeof r.result === 'number' ? ` (дел: ${r.result})` : ''}`);
+    toast(`Категория «${cat.name}» удалена${typeof r.result === 'number' ? ` вместе с ${r.result} ${plural(r.result, 'делом', 'делами', 'делами')}` : ''}`);
     onDeleted?.();
   }
   const setColor = useDay((s) => s.setColor);
@@ -259,7 +209,7 @@ function CategoryCard({ cat, states, focusRow, focusOne, onDeleted }: {
       </div>
       <div style={{ padding: '10px 16px 4px', display: 'flex', justifyContent: 'flex-end' }}>
         <ConfirmButton className="link danger" disabled={deleting === 'cat'} onConfirm={() => void removeCategory()}
-          confirmLabel={`Удалить «${cat.name}» и все дела (${cat.items.length}) с историей?`}>
+          confirmLabel={`Удалить «${cat.name}» и ${cat.items.length} ${plural(cat.items.length, 'дело', 'дела', 'дел')} с историей?`}>
           {deleting === 'cat' ? 'Удаляю категорию…' : 'Удалить категорию'}
         </ConfirmButton>
       </div>
@@ -288,6 +238,14 @@ type Section = 'day' | 'report' | 'charts' | 'goals';
 type View = { kind: 'overview' } | { kind: 'cat'; name: string; focus?: number; one?: string } | { kind: 'plan' };
 
 /** Вставки от «Трекера жизни» (деньги за день / за период); в отдельном трекере дня их нет. */
+/** 1 дело, 2 дела, 5 дел. */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
 export interface DayExtras {
   day?: (iso: string) => ReactNode;
   report?: (from: string, to: string) => ReactNode;
