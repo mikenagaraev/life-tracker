@@ -217,3 +217,4 @@ body.dragging { user-select: none; -webkit-user-select: none; }
 .flash-row { animation: flash 2.4s ease-out; }
 @keyframes flash { 0%, 30% { background: color-mix(in srgb, var(--day) 28%, var(--card)); } 100% { background: var(--day-soft); } }
 @media (prefers-reduced-motion: reduce) { .flash-row { animation: none; } }
+.link.danger { color: var(--err); }
